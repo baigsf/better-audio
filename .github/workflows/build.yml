@@ -1,4 +1,4 @@
-name: Build Better Audio (.exe)
+name: Build Better Audio Installer (.exe)
 
 on:
   push:
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Windows Executable (x86)
+    name: Build Windows Installer & App (x86)
     runs-on: windows-latest
 
     steps:
@@ -56,7 +56,7 @@ jobs:
             /p:WindowsWinmdPath="${{ steps.winsdk.outputs.path }}" `
             /m
 
-      - name: Verify and package outputs
+      - name: Stage portable files
         shell: pwsh
         run: |
           $exePath = "Build\Release\BetterAudio.exe"
@@ -66,18 +66,46 @@ jobs:
           $fileInfo = Get-Item $exePath
           Write-Host "Built: $($fileInfo.FullName) ($($fileInfo.Length) bytes)"
 
-          New-Item -ItemType Directory -Force -Path "dist\standalone" | Out-Null
           New-Item -ItemType Directory -Force -Path "dist\portable" | Out-Null
+          New-Item -ItemType Directory -Force -Path "dist\installer" | Out-Null
 
-          Copy-Item $exePath "dist\standalone\BetterAudio.exe"
           Copy-Item "Build\Release\*" "dist\portable\" -Recurse -Exclude "*.pdb","*.xml","*.config"
           Compress-Archive -Path "dist\portable\*" -DestinationPath "dist\BetterAudio-portable.zip" -CompressionLevel Optimal
 
-      - name: Upload BetterAudio.exe artifact
+      - name: Build Windows Setup Installer (BetterAudio-Setup.exe)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            $iscc = (Get-Command iscc.exe -ErrorAction Stop).Source
+          }
+
+          $version = "1.1.0"
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            $version = "${{ github.ref_name }}".TrimStart("v")
+          }
+
+          Write-Host "Compiling installer with $iscc (version $version)"
+          & $iscc "/DAppVersion=$version" "Installer\BetterAudio.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup compiler failed with exit code $LASTEXITCODE"
+          }
+
+          $setupExe = "dist\installer\BetterAudio-Setup.exe"
+          if (-not (Test-Path $setupExe)) {
+            throw "Expected installer not found at $setupExe"
+          }
+          $setupInfo = Get-Item $setupExe
+          Write-Host "Built installer: $($setupInfo.FullName) ($($setupInfo.Length) bytes)"
+
+      - name: Upload BetterAudio-Setup.exe artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BetterAudio-exe
-          path: dist/standalone/BetterAudio.exe
+          name: BetterAudio-Setup
+          path: dist/installer/BetterAudio-Setup.exe
 
       - name: Upload portable zip artifact
         uses: actions/upload-artifact@v4
@@ -92,10 +120,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ github.ref_name }}"
-          $notes = "Standalone Windows volume control executable for Better Audio.`n`n- **BetterAudio.exe**: Single-file standalone executable (just double-click to run).`n- **BetterAudio-portable.zip**: Includes BetterAudio.exe and all localized language packs."
+          $notes = "Windows installer and portable build for Better Audio $tag." + [Environment]::NewLine + [Environment]::NewLine + '- **BetterAudio-Setup.exe** *(Recommended)*: Proper Windows installer — installs Better Audio into your Applications folder (`%LOCALAPPDATA%\Programs\Better Audio`), adds a Start Menu shortcut, registers in Windows Installed Apps (with clean uninstall), and optionally starts with Windows. You can delete the setup file from Downloads right after installing.' + [Environment]::NewLine + '- **BetterAudio-portable.zip**: Portable archive with BetterAudio.exe and all localized language packs.'
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag dist/standalone/BetterAudio.exe dist/BetterAudio-portable.zip --clobber
+            gh release upload $tag dist/installer/BetterAudio-Setup.exe dist/BetterAudio-portable.zip --clobber
           } else {
-            gh release create $tag dist/standalone/BetterAudio.exe dist/BetterAudio-portable.zip --title "Better Audio $tag" --notes $notes
+            gh release create $tag dist/installer/BetterAudio-Setup.exe dist/BetterAudio-portable.zip --title "Better Audio $tag" --notes $notes
           }
