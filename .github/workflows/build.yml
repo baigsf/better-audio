@@ -92,9 +92,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ github.ref_name }}"
-          gh release create $tag `
-            dist/standalone/BetterAudio.exe `
-            dist/BetterAudio-portable.zip `
-            --title "Better Audio $tag" `
-            --notes "Standalone Windows volume control executable for Better Audio.`n`n- **BetterAudio.exe**: Single-file standalone executable (just double-click to run).`n- **BetterAudio-portable.zip**: Includes BetterAudio.exe and all localized language packs." `
-            --clobber
+          $notes = "Standalone Windows volume control executable for Better Audio.`n`n- **BetterAudio.exe**: Single-file standalone executable (just double-click to run).`n- **BetterAudio-portable.zip**: Includes BetterAudio.exe and all localized language packs."
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/standalone/BetterAudio.exe dist/BetterAudio-portable.zip --clobber
+          } else {
+            gh release create $tag dist/standalone/BetterAudio.exe dist/BetterAudio-portable.zip --title "Better Audio $tag" --notes $notes
+          }
