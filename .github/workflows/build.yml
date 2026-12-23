@@ -1,0 +1,99 @@
+name: Build Better Audio (.exe)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Windows Executable (x86)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up NuGet
+        uses: NuGet/setup-nuget@v2
+
+      - name: Restore NuGet packages
+        run: nuget restore BetterAudio.sln
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Locate Windows SDK metadata (Windows.winmd)
+        id: winsdk
+        shell: pwsh
+        run: |
+          $kitRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\UnionMetadata"
+          $winmd = Get-ChildItem -Path $kitRoot -Filter "Windows.winmd" -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $winmd) {
+            throw "Could not find Windows.winmd under $kitRoot"
+          }
+          Write-Host "Using Windows.winmd: $winmd"
+          "path=$winmd" >> $env:GITHUB_OUTPUT
+
+      - name: Build BetterAudio.exe
+        shell: pwsh
+        run: |
+          msbuild BetterAudio\BetterAudio.csproj `
+            /p:Configuration=Release `
+            /p:Platform=x86 `
+            /p:WindowsWinmdPath="${{ steps.winsdk.outputs.path }}" `
+            /m
+
+      - name: Verify and package outputs
+        shell: pwsh
+        run: |
+          $exePath = "Build\Release\BetterAudio.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Expected output executable not found at $exePath"
+          }
+          $fileInfo = Get-Item $exePath
+          Write-Host "Built: $($fileInfo.FullName) ($($fileInfo.Length) bytes)"
+
+          New-Item -ItemType Directory -Force -Path "dist\standalone" | Out-Null
+          New-Item -ItemType Directory -Force -Path "dist\portable" | Out-Null
+
+          Copy-Item $exePath "dist\standalone\BetterAudio.exe"
+          Copy-Item "Build\Release\*" "dist\portable\" -Recurse -Exclude "*.pdb","*.xml","*.config"
+          Compress-Archive -Path "dist\portable\*" -DestinationPath "dist\BetterAudio-portable.zip" -CompressionLevel Optimal
+
+      - name: Upload BetterAudio.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterAudio-exe
+          path: dist/standalone/BetterAudio.exe
+
+      - name: Upload portable zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterAudio-portable
+          path: dist/BetterAudio-portable.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create $tag `
+            dist/standalone/BetterAudio.exe `
+            dist/BetterAudio-portable.zip `
+            --title "Better Audio $tag" `
+            --notes "Standalone Windows volume control executable for Better Audio.`n`n- **BetterAudio.exe**: Single-file standalone executable (just double-click to run).`n- **BetterAudio-portable.zip**: Includes BetterAudio.exe and all localized language packs." `
+            --clobber
