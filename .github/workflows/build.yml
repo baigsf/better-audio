@@ -38,6 +38,7 @@ jobs:
         run: |
           $kitRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\UnionMetadata"
           $winmd = Get-ChildItem -Path $kitRoot -Filter "Windows.winmd" -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\Facade\\' } |
             Sort-Object FullName -Descending |
             Select-Object -First 1 -ExpandProperty FullName
           if (-not $winmd) {
